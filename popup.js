@@ -1,107 +1,42 @@
-document.addEventListener("DOMContentLoaded", function () {
-  const startButton = document.getElementById("startButton");
-  const stopButton = document.getElementById("stopButton");
-  const countDisplay = document.getElementById("count");
-  const disclaimer = document.getElementById("disclaimer");
-  const disclaimerText = document.getElementById("disclaimerText");
-
-  async function updateButtonCount() {
-    const tabId = await getCurrentTabId();
-    chrome.scripting.executeScript({
-      target: { tabId: tabId },
-      func: function () {
-        const buttons = Array.from(document.querySelectorAll("button")).filter(
-          (button) => button.textContent.trim() === "Remove"
-        );
-        chrome.runtime.sendMessage({ type: "count", count: buttons.length });
-      },
-    });
+async function run(func) {
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  if (!tab?.url?.startsWith('https://www.walmart.com/')) {
+    document.getElementById('msg').textContent = 'Open your Walmart cart first.';
+    return;
   }
+  await chrome.scripting.executeScript({ target: { tabId: tab.id }, func });
+}
 
-  startButton.addEventListener("click", async function () {
-    startButton.disabled = true;
-    stopButton.disabled = false;
-
-    const tabId = await getCurrentTabId();
-    chrome.scripting.executeScript({
-      target: { tabId: tabId },
-      func: function () {
-        let intervalId;
-        const buttons = Array.from(document.querySelectorAll("button")).filter(
-          (button) => button.textContent.trim() === "Remove"
-        );
-
-        if (buttons.length === 0) {
-          console.log("No 'Remove' buttons found.");
-          chrome.runtime.sendMessage("finished");
-          return;
-        }
-
-        console.log(`Found ${buttons.length} 'Remove' buttons.`);
-        let startTime = Date.now();
-        let index = 0;
-
-        function clickButton() {
-          if (index < buttons.length) {
-            buttons[index].click();
-            index++;
-          } else {
-            clearInterval(intervalId);
-            const elapsedTime = ((Date.now() - startTime) / 1000).toFixed(2);
-            console.log(
-              `Finished clicking buttons. Total elapsed time: ${elapsedTime} seconds.`
-            );
-            chrome.runtime.sendMessage("finished");
-          }
-        }
-
-        intervalId = setInterval(clickButton, 1300);
-      },
-    });
-  });
-
-  stopButton.addEventListener("click", async function () {
-    const tabId = await getCurrentTabId();
-    chrome.scripting.executeScript({
-      target: { tabId: tabId },
-      func: function () {
-        clearInterval(intervalId);
-        const elapsedTime = ((Date.now() - startTime) / 1000).toFixed(2);
-        console.log(
-          `Script stopped manually. Total elapsed time: ${elapsedTime} seconds.`
-        );
-        chrome.runtime.sendMessage("finished");
-      },
-    });
-  });
-
-  chrome.runtime.onMessage.addListener(function (
-    request,
-    sender,
-    sendResponse
-  ) {
-    if (request === "finished") {
-      startButton.disabled = false;
-      stopButton.disabled = true;
+function clearCart() {
+  if (window.__wccRunning) return;
+  window.__wccRunning = true;
+  window.__wccStop = false;
+  const badge = document.createElement('div');
+  badge.style.cssText = 'position:fixed;top:12px;right:12px;z-index:999999;background:#0071dc;color:#fff;padding:8px 12px;border-radius:6px;font:14px sans-serif;';
+  document.body.appendChild(badge);
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  const visible = el => el.offsetParent !== null && el.getClientRects().length > 0;
+  const label = el => (el.getAttribute('aria-label') || el.innerText || '').trim();
+  (async () => {
+    let n = 0;
+    for (let i = 0; i < 200 && !window.__wccStop; i++) {
+      const btn = [...document.querySelectorAll('button, [role="button"], a')]
+        .filter(visible).find(b => /^remove\b/i.test(label(b)));
+      if (!btn) break;
+      btn.click(); n++;
+      badge.textContent = `Removing… ${n}`;
+      await sleep(2000);
+      const confirm = [...document.querySelectorAll('button')].filter(visible)
+        .find(b => /^(remove|yes|confirm)$/i.test(label(b)) && b.closest('[role="dialog"]'));
+      if (confirm) { confirm.click(); await sleep(1500); }
     }
-    if (request.type === "count") {
-      countDisplay.textContent = request.count;
-    }
-  });
+    badge.textContent = window.__wccStop ? `Stopped after ${n}` : `Done: removed ${n}`;
+    window.__wccRunning = false;
+    setTimeout(() => badge.remove(), 5000);
+  })();
+}
 
-  disclaimer.addEventListener("click", function () {
-    disclaimerText.style.display =
-      disclaimerText.style.display === "none" ? "block" : "none";
-  });
+function stopClear() { window.__wccStop = true; }
 
-  function getCurrentTabId() {
-    return new Promise((resolve) => {
-      chrome.tabs.query({ active: true, currentWindow: true }, function (tabs) {
-        resolve(tabs[0].id);
-      });
-    });
-  }
-
-  // Update the button count whenever the popup opens
-  updateButtonCount();
-});
+document.getElementById('start').onclick = () => run(clearCart);
+document.getElementById('stop').onclick = () => run(stopClear);
